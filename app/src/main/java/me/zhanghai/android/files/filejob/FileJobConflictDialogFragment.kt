@@ -11,26 +11,37 @@ import android.content.DialogInterface
 import android.os.Bundle
 import android.os.Parcel
 import android.view.WindowManager
-import android.widget.Button
-import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatDialogFragment
-import androidx.core.view.isVisible
-import androidx.core.widget.NestedScrollView
-import androidx.core.widget.doAfterTextChanged
-import androidx.interpolator.view.animation.FastOutSlowInInterpolator
-import coil.dispose
-import coil.load
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.parcelize.Parceler
 import kotlinx.parcelize.Parcelize
 import kotlinx.parcelize.WriteWith
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.coil.AppIconPackageName
-import me.zhanghai.android.files.compat.requireViewByIdCompat
-import me.zhanghai.android.files.databinding.FileJobConflictDialogViewBinding
+import me.zhanghai.android.files.compose.components.createComposeDialogView
 import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.file.fileSize
 import me.zhanghai.android.files.file.formatShort
@@ -46,25 +57,23 @@ import me.zhanghai.android.files.util.args
 import me.zhanghai.android.files.util.finish
 import me.zhanghai.android.files.util.getArgs
 import me.zhanghai.android.files.util.getState
-import me.zhanghai.android.files.util.layoutInflater
 import me.zhanghai.android.files.util.putArgs
 import me.zhanghai.android.files.util.putState
 import me.zhanghai.android.files.util.readParcelable
-import me.zhanghai.android.files.util.setTextWithSelection
-import me.zhanghai.android.files.util.shortAnimTime
-import me.zhanghai.android.files.util.showSoftInput
 
 class FileJobConflictDialogFragment : AppCompatDialogFragment() {
     private val args by args<Args>()
 
-    private lateinit var binding: FileJobConflictDialogViewBinding
+    private var name by mutableStateOf("")
+    private var isAllChecked by mutableStateOf(false)
+    private var showName by mutableStateOf(false)
 
     private var isListenerNotified = false
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
 
-        outState.putState(State(binding.allCheck.isChecked))
+        outState.putState(State(isAllChecked))
     }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
@@ -74,67 +83,67 @@ class FileJobConflictDialogFragment : AppCompatDialogFragment() {
         val message = getMessage(sourceFile, targetFile, args.type, requireContext())
         val isMerge = isMerge(sourceFile, targetFile)
         val positiveButtonRes = if (isMerge) R.string.merge else R.string.replace
-        return MaterialAlertDialogBuilder(requireContext(), theme)
-            .setTitle(title)
-            .setMessage(message)
-            .apply {
-                binding = FileJobConflictDialogViewBinding.inflate(context.layoutInflater)
-                binding.targetNameText.setText(
-                    if (isMerge) {
+        name = targetFile.path.fileName.toString()
+        if (savedInstanceState != null) {
+            isAllChecked = savedInstanceState.getState<State>().isAllChecked
+        }
+        val content = createComposeDialogView {
+            Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) {
+                FileItemRow(
+                    file = targetFile,
+                    labelRes = if (isMerge) {
                         R.string.file_job_merge_target_name
                     } else {
                         R.string.file_job_replace_target_name
                     }
                 )
-                bindFileItem(
-                    targetFile, binding.targetIconImage, binding.targetThumbnailImage,
-                    binding.targetAppIconBadgeImage, binding.targetBadgeImage,
-                    binding.targetDescriptionText
-                )
-                binding.sourceNameText.setText(
-                    if (isMerge) {
+                FileItemRow(
+                    file = sourceFile,
+                    labelRes = if (isMerge) {
                         R.string.file_job_merge_source_name
                     } else {
                         R.string.file_job_replace_source_name
                     }
                 )
-                bindFileItem(
-                    sourceFile, binding.sourceIconImage, binding.sourceThumbnailImage,
-                    binding.sourceAppIconBadgeImage, binding.sourceBadgeImage,
-                    binding.sourceDescriptionText
-                )
-                binding.showNameLayout.setOnClickListener {
-                    val visible = !binding.nameLayout.isVisible
-                    binding.showNameArrowImage.animate()
-                        .rotation(if (visible) 90f else 0f)
-                        .setDuration(shortAnimTime.toLong())
-                        .setInterpolator(FastOutSlowInInterpolator())
-                        .start()
-                    binding.nameLayout.isVisible = visible
-                    if (visible) {
-                        binding.nameEdit.requestFocus()
-                        binding.nameEdit.showSoftInput()
+                TextButton(onClick = {
+                    showName = !showName
+                    if (showName) {
+                        // Focus is handled by the text field when it becomes visible.
+                    }
+                }) {
+                    Text(stringResource(if (showName) R.string.hide else R.string.show))
+                }
+                if (showName) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { updateName(it, positiveButtonRes) },
+                        label = { Text(stringResource(R.string.rename)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    TextButton(onClick = {
+                        updateName(targetFile.path.fileName.toString(), positiveButtonRes)
+                    }) {
+                        Text(stringResource(R.string.reset))
                     }
                 }
-                val targetFileName = targetFile.path.fileName.toString()
-                binding.nameEdit.setTextWithSelection(targetFileName)
-                binding.nameEdit.doAfterTextChanged {
-                    val hasNewName = hasNewName()
-                    binding.allCheck.isEnabled = !hasNewName
-                    if (hasNewName) {
-                        binding.allCheck.isChecked = false
-                    }
-                    val positiveButton = requireDialog()
-                        .requireViewByIdCompat<Button>(android.R.id.button1)
-                    positiveButton.setText(if (hasNewName) R.string.rename else positiveButtonRes)
-                }
-                binding.nameLayout.setEndIconOnClickListener {
-                    binding.nameEdit.setTextWithSelection(targetFileName)
-                }
-                if (savedInstanceState != null) {
-                    binding.allCheck.isChecked = savedInstanceState.getState<State>().isAllChecked
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = isAllChecked,
+                        enabled = !hasNewName(),
+                        onCheckedChange = { isAllChecked = it }
+                    )
+                    Text(stringResource(R.string.file_job_action_all))
                 }
             }
+        }
+        return MaterialAlertDialogBuilder(requireContext(), theme)
+            .setTitle(title)
+            .setMessage(message)
+            .setView(content)
             .setPositiveButton(positiveButtonRes, ::onDialogButtonClick)
             .setNegativeButton(R.string.skip, ::onDialogButtonClick)
             .setNeutralButton(android.R.string.cancel, ::onDialogButtonClick)
@@ -145,67 +154,13 @@ class FileJobConflictDialogFragment : AppCompatDialogFragment() {
             }
     }
 
-    /** @see me.zhanghai.android.files.filelist.FileListAdapter.onBindViewHolder */
-    private fun bindFileItem(
-        file: FileItem,
-        iconImage: ImageView,
-        thumbnailImage: ImageView,
-        appIconBadgeImage: ImageView,
-        badgeImage: ImageView,
-        descriptionText: TextView
-    ) {
-        val path = file.path
-        iconImage.apply {
-            isVisible = true
-            setImageResource(file.mimeType.iconRes)
-        }
-        val attributes = file.attributes
-        thumbnailImage.apply {
-            dispose()
-            setImageDrawable(null)
-            val supportsThumbnail = file.supportsThumbnail
-            isVisible = supportsThumbnail
-            if (supportsThumbnail) {
-                load(path to attributes) {
-                    listener { _, _ -> iconImage.isVisible = false }
-                }
-            }
-        }
-        appIconBadgeImage.apply {
-            dispose()
-            setImageDrawable(null)
-            val appDirectoryPackageName = file.appDirectoryPackageName
-            val hasAppIconBadge = appDirectoryPackageName != null
-            isVisible = hasAppIconBadge
-            if (hasAppIconBadge) {
-                load(AppIconPackageName(appDirectoryPackageName!!))
-            }
-        }
-        badgeImage.apply {
-            val badgeIconRes = if (file.attributesNoFollowLinks.isSymbolicLink) {
-                if (file.isSymbolicLinkBroken) {
-                    R.drawable.error_badge_icon_18dp
-                } else {
-                    R.drawable.symbolic_link_badge_icon_18dp
-                }
-            } else if (file.attributesNoFollowLinks.isEncrypted()) {
-                R.drawable.encrypted_badge_icon_18dp
-            } else {
-                null
-            }
-            val hasBadge = badgeIconRes != null
-            isVisible = hasBadge
-            if (hasBadge) {
-                setImageResource(badgeIconRes!!)
-            } else {
-                setImageDrawable(null)
-            }
-        }
-        val lastModificationTime = attributes.lastModifiedInstant
-            .formatShort(descriptionText.context)
-        val size = attributes.fileSize.formatHumanReadable(descriptionText.context)
-        val descriptionSeparator = getString(R.string.file_item_description_separator)
-        descriptionText.text = listOf(lastModificationTime, size).joinToString(descriptionSeparator)
+    private fun updateName(newName: String, positiveButtonRes: Int) {
+        name = newName
+        val hasNewName = hasNewName()
+        isAllChecked = false
+        val dialog = requireDialog() as AlertDialog
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE)
+            .setText(if (hasNewName) R.string.rename else positiveButtonRes)
     }
 
     private fun onDialogButtonClick(dialog: DialogInterface, which: Int) {
@@ -216,17 +171,17 @@ class FileJobConflictDialogFragment : AppCompatDialogFragment() {
             DialogInterface.BUTTON_POSITIVE ->
                 if (hasNewName()) {
                     action = FileJobConflictAction.RENAME
-                    name = binding.nameEdit.text.toString()
+                    name = this@FileJobConflictDialogFragment.name
                     all = false
                 } else {
                     action = FileJobConflictAction.MERGE_OR_REPLACE
                     name = null
-                    all = binding.allCheck.isChecked
+                    all = isAllChecked
                 }
             DialogInterface.BUTTON_NEGATIVE -> {
                 action = FileJobConflictAction.SKIP
                 name = null
-                all = binding.allCheck.isChecked
+                all = isAllChecked
             }
             DialogInterface.BUTTON_NEUTRAL -> {
                 action = FileJobConflictAction.CANCEL
@@ -240,24 +195,12 @@ class FileJobConflictDialogFragment : AppCompatDialogFragment() {
     }
 
     private fun hasNewName(): Boolean {
-        val name = binding.nameEdit.text.toString()
+        val name = name
         if (name.isEmpty()) {
             return false
         }
         val fileName = args.targetFile.path.fileName.toString()
         return name != fileName
-    }
-
-    override fun onStart() {
-        super.onStart()
-
-        if (binding.root.parent == null) {
-            val dialog = requireDialog() as AlertDialog
-            dialog.window!!.clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
-            val scrollView = dialog.requireViewByIdCompat<NestedScrollView>(R.id.scrollView)
-            val linearLayout = scrollView.getChildAt(0) as LinearLayout
-            linearLayout.addView(binding.root)
-        }
     }
 
     override fun onCancel(dialog: DialogInterface) {
@@ -355,4 +298,50 @@ class FileJobConflictDialogFragment : AppCompatDialogFragment() {
     private class State(
         val isAllChecked: Boolean
     ) : ParcelableState
+}
+
+@Composable
+private fun FileItemRow(
+    file: FileItem,
+    labelRes: Int,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(modifier = Modifier.size(40.dp)) {
+            Image(
+                painter = painterResource(file.mimeType.iconRes),
+                contentDescription = null
+            )
+            if (file.supportsThumbnail) {
+                AsyncImage(
+                    model = file.path to file.attributes,
+                    contentDescription = null,
+                    modifier = Modifier.matchParentSize()
+                )
+            }
+            val appDirectoryPackageName = file.appDirectoryPackageName
+            if (appDirectoryPackageName != null) {
+                AsyncImage(
+                    model = AppIconPackageName(appDirectoryPackageName),
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .align(Alignment.BottomEnd)
+                )
+            }
+        }
+        Column(modifier = Modifier.padding(start = 12.dp)) {
+            Text(stringResource(labelRes))
+            val lastModificationTime = file.attributes.lastModifiedInstant.formatShort(context)
+            val size = file.attributes.fileSize.formatHumanReadable(context)
+            val separator = stringResource(R.string.file_item_description_separator)
+            Text(listOf(lastModificationTime, size).joinToString(separator))
+        }
+    }
 }

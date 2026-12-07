@@ -9,11 +9,22 @@ import android.app.Dialog
 import android.content.DialogInterface
 import android.os.Bundle
 import android.os.Parcel
-import android.widget.LinearLayout
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatDialogFragment
-import androidx.core.view.isVisible
-import androidx.core.widget.NestedScrollView
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.launch
@@ -21,8 +32,7 @@ import kotlinx.parcelize.Parceler
 import kotlinx.parcelize.Parcelize
 import kotlinx.parcelize.WriteWith
 import me.zhanghai.android.files.R
-import me.zhanghai.android.files.compat.requireViewByIdCompat
-import me.zhanghai.android.files.databinding.FileJobErrorDialogViewBinding
+import me.zhanghai.android.files.compose.components.createComposeDialogView
 import me.zhanghai.android.files.provider.common.PosixFileStore
 import me.zhanghai.android.files.util.ActionState
 import me.zhanghai.android.files.util.ParcelableArgs
@@ -35,7 +45,6 @@ import me.zhanghai.android.files.util.getArgs
 import me.zhanghai.android.files.util.getState
 import me.zhanghai.android.files.util.isReady
 import me.zhanghai.android.files.util.isRunning
-import me.zhanghai.android.files.util.layoutInflater
 import me.zhanghai.android.files.util.putArgs
 import me.zhanghai.android.files.util.putState
 import me.zhanghai.android.files.util.readParcelable
@@ -47,45 +56,67 @@ class FileJobErrorDialogFragment : AppCompatDialogFragment() {
 
     private val viewModel by viewModels { { FileJobErrorViewModel() } }
 
-    private lateinit var binding: FileJobErrorDialogViewBinding
-
-    private var isListenerNotified = false
+    private var isAllChecked by mutableStateOf(false)
+    private var isRemounting by mutableStateOf(false)
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
 
-        outState.putState(State(binding.allCheck.isChecked))
+        outState.putState(State(isAllChecked))
     }
 
-    override fun onCreateDialog(savedInstanceState: Bundle?): Dialog =
-        MaterialAlertDialogBuilder(requireContext(), theme)
-            .setTitle(args.title)
-            .setMessage(args.message)
-            .apply {
-                binding = FileJobErrorDialogViewBinding.inflate(context.layoutInflater)
-                val hasReadOnlyFileStore = args.readOnlyFileStore != null
-                binding.remountButton.isVisible = hasReadOnlyFileStore
+    override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
+        if (savedInstanceState != null) {
+            isAllChecked = savedInstanceState.getState<State>().isAllChecked
+        }
+        val hasReadOnlyFileStore = args.readOnlyFileStore != null
+        val content = createComposeDialogView {
+            Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) {
                 if (hasReadOnlyFileStore) {
-                    updateRemountButton()
-                    binding.remountButton.setOnClickListener { remount() }
+                    TextButton(onClick = { remount() }) {
+                        Text(remountText)
+                    }
                 }
-                binding.allSpace.isVisible = !hasReadOnlyFileStore && args.showAll
-                binding.allCheck.isVisible = args.showAll
-                if (savedInstanceState != null) {
-                    binding.allCheck.isChecked = savedInstanceState.getState<State>().isAllChecked
-                }
-
-                if (hasReadOnlyFileStore) {
-                    lifecycleScope.launchWhenStarted {
-                        launch { viewModel.remountState.collect { onRemountStateChanged(it) } }
+                if (args.showAll) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = isAllChecked,
+                            onCheckedChange = { isAllChecked = it }
+                        )
+                        Text(stringResource(R.string.file_job_action_all))
                     }
                 }
             }
+        }
+        if (hasReadOnlyFileStore) {
+            lifecycleScope.launchWhenStarted {
+                launch { viewModel.remountState.collect { onRemountStateChanged(it) } }
+            }
+        }
+        return MaterialAlertDialogBuilder(requireContext(), theme)
+            .setTitle(args.title)
+            .setMessage(args.message)
+            .setView(content)
             .setPositiveButton(args.positiveButtonText, ::onDialogButtonClick)
             .setNegativeButton(args.negativeButtonText, ::onDialogButtonClick)
             .setNeutralButton(args.neutralButtonText, ::onDialogButtonClick)
             .create()
             .apply { setCanceledOnTouchOutside(false) }
+    }
+
+    private val remountText: String
+        get() {
+            val fileStore = args.readOnlyFileStore!!
+            val textRes = when {
+                isRemounting -> R.string.file_job_remount_loading_format
+                fileStore.isReadOnly -> R.string.file_job_remount_format
+                else -> R.string.file_job_remount_success_format
+            }
+            return getString(textRes, fileStore.name())
+        }
 
     private fun remount() {
         if (!viewModel.remountState.value.isReady || !args.readOnlyFileStore!!.isReadOnly) {
@@ -96,7 +127,9 @@ class FileJobErrorDialogFragment : AppCompatDialogFragment() {
 
     private fun onRemountStateChanged(state: ActionState<PosixFileStore, Unit>) {
         when (state) {
-            is ActionState.Ready, is ActionState.Running -> updateRemountButton()
+            is ActionState.Ready, is ActionState.Running -> {
+                isRemounting = state.isRunning
+            }
             is ActionState.Success -> viewModel.finishRemounting()
             is ActionState.Error -> {
                 val throwable = state.throwable
@@ -107,15 +140,6 @@ class FileJobErrorDialogFragment : AppCompatDialogFragment() {
         }
     }
 
-    private fun updateRemountButton() {
-        val textRes = when {
-            viewModel.remountState.value.isRunning -> R.string.file_job_remount_loading_format
-            args.readOnlyFileStore!!.isReadOnly -> R.string.file_job_remount_format
-            else -> R.string.file_job_remount_success_format
-        }
-        binding.remountButton.text = getString(textRes, args.readOnlyFileStore!!.name())
-    }
-
     private fun onDialogButtonClick(dialog: DialogInterface, which: Int) {
         val action = when (which) {
             DialogInterface.BUTTON_POSITIVE -> FileJobErrorAction.POSITIVE
@@ -123,19 +147,8 @@ class FileJobErrorDialogFragment : AppCompatDialogFragment() {
             DialogInterface.BUTTON_NEUTRAL -> FileJobErrorAction.NEUTRAL
             else -> throw AssertionError(which)
         }
-        notifyListenerOnce(action, args.showAll && binding.allCheck.isChecked)
+        notifyListenerOnce(action, args.showAll && isAllChecked)
         finish()
-    }
-
-    override fun onStart() {
-        super.onStart()
-
-        if (binding.root.parent == null) {
-            val dialog = requireDialog() as AlertDialog
-            val scrollView = dialog.requireViewByIdCompat<NestedScrollView>(R.id.scrollView)
-            val linearLayout = scrollView.getChildAt(0) as LinearLayout
-            linearLayout.addView(binding.root)
-        }
     }
 
     override fun onCancel(dialog: DialogInterface) {
@@ -156,6 +169,8 @@ class FileJobErrorDialogFragment : AppCompatDialogFragment() {
         args.listener(action, isAll)
         isListenerNotified = true
     }
+
+    private var isListenerNotified = false
 
     @Parcelize
     class Args(

@@ -5,133 +5,164 @@
 
 package me.zhanghai.android.files.filelist
 
-import android.app.Dialog
-import android.os.Bundle
-import android.view.LayoutInflater
 import android.view.View
-import android.widget.EditText
-import android.widget.RadioGroup
 import androidx.annotation.StringRes
-import androidx.core.view.isGone
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.integerResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
 import androidx.fragment.app.Fragment
-import com.google.android.material.textfield.TextInputEditText
-import com.google.android.material.textfield.TextInputLayout
 import kotlinx.parcelize.Parcelize
 import me.zhanghai.android.files.R
-import me.zhanghai.android.files.databinding.CreateArchiveDialogBinding
-import me.zhanghai.android.files.databinding.NameDialogNameIncludeBinding
+import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.util.ParcelableArgs
 import me.zhanghai.android.files.util.args
 import me.zhanghai.android.files.util.putArgs
-import me.zhanghai.android.files.util.setTextWithSelection
 import me.zhanghai.android.files.util.show
 import me.zhanghai.android.files.util.takeIfNotEmpty
+import me.zhanghai.android.files.util.valueCompat
 import me.zhanghai.android.libarchive.Archive
 
 class CreateArchiveDialogFragment : FileNameDialogFragment() {
     private val args by args<Args>()
 
-    override val binding: Binding
-        get() = super.binding as Binding
+    private var archiveType by mutableIntStateOf(
+        Settings.CREATE_ARCHIVE_TYPE.valueCompat.takeIf(::isSupportedArchiveType)
+            ?: R.id.zipRadio
+    )
+    private var password by mutableStateOf("")
 
     override val listener: Listener
         get() = super.listener as Listener
 
-    override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
-        val dialog = super.onCreateDialog(savedInstanceState)
-
-        if (savedInstanceState == null) {
-            val files = args.files
-            var name: String? = null
-            if (files.size == 1) {
-                name = files.single().path.fileName.toString()
-            } else {
-                val parent = files.mapTo(mutableSetOf()) { it.path.parent }.singleOrNull()
-                if (parent != null && parent.nameCount > 0) {
-                    name = parent.fileName.toString()
-                }
-            }
-            name?.let { binding.nameEdit.setTextWithSelection(it) }
-        }
-        binding.typeGroup.setOnCheckedChangeListener { _, _ -> updatePasswordLayoutVisibility() }
-        updatePasswordLayoutVisibility()
-        return dialog
-    }
-
     @StringRes
     override val titleRes: Int = R.string.file_create_archive_title
 
-    override fun onInflateBinding(inflater: LayoutInflater): NameDialogFragment.Binding =
-        Binding.inflate(inflater)
+    override val initialName: String?
+        get() {
+            val files = args.files
+            if (files.size == 1) {
+                return files.single().path.fileName.toString()
+            }
+            val parent = files.mapTo(mutableSetOf()) { it.path.parent }.singleOrNull()
+            return parent?.takeIf { it.nameCount > 0 }?.fileName?.toString()
+        }
 
     override val name: String
-        get() {
-            val extension = when (val checkedId = binding.typeGroup.checkedRadioButtonId) {
-                R.id.zipRadio -> "zip"
-                R.id.tarXzRadio -> "tar.xz"
-                R.id.sevenZRadio -> "7z"
-                else -> throw AssertionError(checkedId)
-            }
-            return "${super.name}.$extension"
+        get() = "${super.name}.$extension"
+
+    private val extension: String
+        get() = when (archiveType) {
+            R.id.zipRadio -> "zip"
+            R.id.tarXzRadio -> "tar.xz"
+            R.id.sevenZRadio -> "7z"
+            else -> throw AssertionError(archiveType)
         }
 
     private val isPasswordSupported: Boolean
-        get() = when (val checkedId = binding.typeGroup.checkedRadioButtonId) {
-            R.id.zipRadio -> true
-            R.id.tarXzRadio, R.id.sevenZRadio -> false
-            else -> throw AssertionError(checkedId)
-        }
+        get() = archiveType == R.id.zipRadio
 
-    private fun updatePasswordLayoutVisibility() {
-        binding.passwordLayout.isGone = !isPasswordSupported
+    override val additionalContent: @Composable () -> Unit = {
+        val sevenZVisible = integerResource(R.integer.create_archive_type_seven_z_visibility) != View.GONE
+        Row(modifier = Modifier.fillMaxWidth()) {
+            ArchiveTypeButton(
+                labelRes = R.string.file_create_archive_type_zip,
+                selected = archiveType == R.id.zipRadio,
+                onSelect = { selectType(R.id.zipRadio) },
+                modifier = Modifier.weight(1f)
+            )
+            ArchiveTypeButton(
+                labelRes = R.string.file_create_archive_type_tar_xz,
+                selected = archiveType == R.id.tarXzRadio,
+                onSelect = { selectType(R.id.tarXzRadio) },
+                modifier = Modifier.weight(1f)
+            )
+            if (sevenZVisible) {
+                ArchiveTypeButton(
+                    labelRes = R.string.file_create_archive_type_7z,
+                    selected = archiveType == R.id.sevenZRadio,
+                    onSelect = { selectType(R.id.sevenZRadio) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+        if (isPasswordSupported) {
+            OutlinedTextField(
+                value = password,
+                onValueChange = { password = it },
+                label = { Text(stringResource(R.string.file_create_archive_password)) },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp)
+            )
+        }
+    }
+
+    private fun selectType(type: Int) {
+        archiveType = type
+        Settings.CREATE_ARCHIVE_TYPE.putValue(type)
     }
 
     override fun onOk(name: String) {
-        val (format, filter) = when (val checkedId = binding.typeGroup.checkedRadioButtonId) {
+        val (format, filter) = when (archiveType) {
             R.id.zipRadio -> Archive.FORMAT_ZIP to Archive.FILTER_NONE
             R.id.tarXzRadio -> Archive.FORMAT_TAR to Archive.FILTER_XZ
             R.id.sevenZRadio -> Archive.FORMAT_7ZIP to Archive.FILTER_NONE
-            else -> throw AssertionError(checkedId)
+            else -> throw AssertionError(archiveType)
         }
-        val password = if (isPasswordSupported) {
-            binding.passwordEdit.text!!.toString().takeIfNotEmpty()
-        } else {
-            null
-        }
-        listener.archive(args.files, name, format, filter, password)
+        listener.archive(
+            args.files, name, format, filter,
+            password.takeIfNotEmpty()?.takeIf { isPasswordSupported }
+        )
     }
 
     companion object {
         fun show(files: FileItemSet, fragment: Fragment) {
             CreateArchiveDialogFragment().putArgs(Args(files)).show(fragment)
         }
+
+        private fun isSupportedArchiveType(type: Int): Boolean =
+            type == R.id.zipRadio || type == R.id.tarXzRadio || type == R.id.sevenZRadio
     }
 
     @Parcelize
     class Args(val files: FileItemSet) : ParcelableArgs
 
-    protected class Binding private constructor(
-        root: View,
-        nameLayout: TextInputLayout,
-        nameEdit: EditText,
-        val typeGroup: RadioGroup,
-        val passwordLayout: TextInputLayout,
-        val passwordEdit: TextInputEditText
-    ) : NameDialogFragment.Binding(root, nameLayout, nameEdit) {
-        companion object {
-            fun inflate(inflater: LayoutInflater): Binding {
-                val binding = CreateArchiveDialogBinding.inflate(inflater)
-                val bindingRoot = binding.root
-                val nameBinding = NameDialogNameIncludeBinding.bind(bindingRoot)
-                return Binding(
-                    bindingRoot, nameBinding.nameLayout, nameBinding.nameEdit, binding.typeGroup,
-                    binding.passwordLayout, binding.passwordEdit
-                )
-            }
-        }
-    }
-
     interface Listener : FileNameDialogFragment.Listener {
         fun archive(files: FileItemSet, name: String, format: Int, filter: Int, password: String?)
+    }
+}
+
+@Composable
+private fun ArchiveTypeButton(
+    @StringRes labelRes: Int,
+    selected: Boolean,
+    onSelect: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RadioButton(selected = selected, onClick = onSelect)
+        Text(stringResource(labelRes))
     }
 }

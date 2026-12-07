@@ -9,27 +9,30 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.fragment.app.Fragment
-import me.zhanghai.android.files.databinding.FtpServerFragmentBinding
+import androidx.fragment.compose.AndroidFragment
+import me.zhanghai.android.files.R
+import me.zhanghai.android.files.compose.components.ScreenScaffold
+import me.zhanghai.android.files.compose.components.createComposeView
+import me.zhanghai.android.files.util.finish
 
 class FtpServerFragment : Fragment() {
-    private lateinit var binding: FtpServerFragmentBinding
-
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
         savedInstanceState: Bundle?
-    ): View =
-        FtpServerFragmentBinding.inflate(inflater, container, false)
-            .also { binding = it }
-            .root
-
-    override fun onActivityCreated(savedInstanceState: Bundle?) {
-        super.onActivityCreated(savedInstanceState)
-
-        val activity = requireActivity() as AppCompatActivity
-        activity.setSupportActionBar(binding.toolbar)
-        activity.supportActionBar!!.setDisplayHomeAsUpEnabled(true)
+    ): View = createComposeView {
+        ScreenScaffold(
+            title = stringResource(R.string.ftp_server_title),
+            onNavigateUp = { finish() }
+        ) {
+            AndroidFragment(
+                clazz = FtpServerPreferenceFragment::class.java,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
     }
 }

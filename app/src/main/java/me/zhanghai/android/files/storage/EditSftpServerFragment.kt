@@ -6,35 +6,58 @@
 package me.zhanghai.android.files.storage
 
 import android.os.Bundle
-import android.text.TextUtils
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.view.isVisible
-import androidx.core.widget.doAfterTextChanged
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringArrayResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
-import com.google.android.material.textfield.TextInputEditText
 import com.hierynomus.sshj.common.KeyDecryptionFailedException
 import java8.nio.file.Path
 import kotlinx.coroutines.launch
 import kotlinx.parcelize.Parcelize
 import me.zhanghai.android.files.R
-import me.zhanghai.android.files.databinding.EditSftpServerFragmentBinding
+import me.zhanghai.android.files.compose.components.ScreenScaffold
+import me.zhanghai.android.files.compose.components.createComposeView
 import me.zhanghai.android.files.file.MimeType
 import me.zhanghai.android.files.filelist.FileListActivity
 import me.zhanghai.android.files.provider.sftp.client.Authority
 import me.zhanghai.android.files.provider.sftp.client.PasswordAuthentication
 import me.zhanghai.android.files.provider.sftp.client.PublicKeyAuthentication
-import me.zhanghai.android.files.ui.UnfilteredArrayAdapter
 import me.zhanghai.android.files.util.ActionState
 import me.zhanghai.android.files.util.ParcelableArgs
 import me.zhanghai.android.files.util.args
-import me.zhanghai.android.files.util.fadeToVisibilityUnsafe
 import me.zhanghai.android.files.util.finish
-import me.zhanghai.android.files.util.getTextArray
-import me.zhanghai.android.files.util.hideTextInputLayoutErrorOnTextChange
 import me.zhanghai.android.files.util.isReady
 import me.zhanghai.android.files.util.launchSafe
 import me.zhanghai.android.files.util.showToast
@@ -51,7 +74,21 @@ class EditSftpServerFragment : Fragment() {
 
     private val viewModel by viewModels { { EditSftpServerViewModel() } }
 
-    private lateinit var binding: EditSftpServerFragmentBinding
+    private var host by mutableStateOf("")
+    private var port by mutableStateOf("")
+    private var path by mutableStateOf("")
+    private var name by mutableStateOf("")
+    private var username by mutableStateOf("")
+    private var password by mutableStateOf("")
+    private var privateKey by mutableStateOf("")
+    private var privateKeyPassword by mutableStateOf("")
+    private var authenticationTypeIndex by mutableIntStateOf(0)
+    private var errors by mutableStateOf(emptyMap<String, String?>())
+    private var isConnecting by mutableStateOf(false)
+    private var isReadingPrivateKey by mutableStateOf(false)
+
+    private val authenticationType: AuthenticationType
+        get() = AuthenticationType.entries[authenticationTypeIndex]
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -62,143 +99,123 @@ class EditSftpServerFragment : Fragment() {
             }
             launch { viewModel.connectState.collect { onConnectStateChanged(it) } }
         }
+        if (savedInstanceState == null) {
+            val server = args.server
+            if (server != null) {
+                val authority = server.authority
+                host = authority.host
+                if (authority.port != Authority.DEFAULT_PORT) {
+                    port = authority.port.toString()
+                }
+                username = authority.username
+                when (val authentication = server.authentication) {
+                    is PasswordAuthentication -> {
+                        authenticationTypeIndex = AuthenticationType.PASSWORD.ordinal
+                        password = authentication.password
+                    }
+                    is PublicKeyAuthentication -> {
+                        authenticationTypeIndex = AuthenticationType.PUBLIC_KEY.ordinal
+                        privateKey = authentication.privateKey
+                        privateKeyPassword = authentication.privateKeyPassword.orEmpty()
+                    }
+                }
+                path = server.relativePath
+                name = server.customName.orEmpty()
+            }
+        }
     }
 
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
         savedInstanceState: Bundle?
-    ): View =
-        EditSftpServerFragmentBinding.inflate(inflater, container, false)
-            .also { binding = it }
-            .root
-
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        super.onViewCreated(view, savedInstanceState)
-
-        val activity = requireActivity() as AppCompatActivity
-        activity.lifecycleScope.launchWhenCreated {
-            activity.setSupportActionBar(binding.toolbar)
-            activity.supportActionBar!!.setDisplayHomeAsUpEnabled(true)
-            activity.setTitle(
-                if (args.server != null) {
-                    R.string.storage_edit_sftp_server_title_edit
+    ): View {
+        (requireActivity() as AppCompatActivity).setTitle(
+            if (args.server != null) {
+                R.string.storage_edit_sftp_server_title_edit
+            } else {
+                R.string.storage_edit_sftp_server_title_add
+            }
+        )
+        val isEdit = args.server != null
+        return createComposeView {
+            ScreenScaffold(
+                title = stringResource(
+                    if (isEdit) {
+                        R.string.storage_edit_sftp_server_title_edit
+                    } else {
+                        R.string.storage_edit_sftp_server_title_add
+                    }
+                ),
+                onNavigateUp = { finish() }
+            ) {
+                if (isConnecting) {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        CircularProgressIndicator()
+                    }
                 } else {
-                    R.string.storage_edit_sftp_server_title_add
+                    SftpServerForm(
+                        isEdit = isEdit,
+                        host = host,
+                        onHostChange = { host = it; errors = errors - "host" },
+                        port = port,
+                        onPortChange = { port = it; errors = errors - "port" },
+                        path = path,
+                        onPathChange = { path = it },
+                        name = name,
+                        onNameChange = { name = it },
+                        namePlaceholder = namePlaceholder,
+                        authenticationTypeIndex = authenticationTypeIndex,
+                        authenticationEntries = stringArrayResource(
+                            R.array.storage_edit_sftp_server_authentication_type_entries
+                        ).toList(),
+                        onAuthenticationTypeChange = { authenticationTypeIndex = it },
+                        username = username,
+                        onUsernameChange = { username = it; errors = errors - "username" },
+                        password = password,
+                        onPasswordChange = { password = it },
+                        privateKey = privateKey,
+                        onPrivateKeyChange = {
+                            privateKey = it
+                            errors = errors - "privateKey" - "privateKeyPassword"
+                        },
+                        privateKeyPlaceholder = if (isReadingPrivateKey) {
+                            stringResource(R.string.loading)
+                        } else {
+                            null
+                        },
+                        onOpenPrivateKeyFile = { onOpenPrivateKeyFile() },
+                        privateKeyPassword = privateKeyPassword,
+                        onPrivateKeyPasswordChange = {
+                            privateKeyPassword = it
+                            errors = errors - "privateKeyPassword"
+                        },
+                        errors = errors,
+                        onSaveOrConnect = { if (isEdit) saveOrAdd() else connectAndAdd() },
+                        onCancel = { finish() },
+                        onRemoveOrAdd = { if (isEdit) remove() else saveOrAdd() }
+                    )
                 }
-            )
-        }
-
-        binding.hostEdit.hideTextInputLayoutErrorOnTextChange(binding.hostLayout)
-        binding.hostEdit.doAfterTextChanged { updateNamePlaceholder() }
-        binding.portEdit.hideTextInputLayoutErrorOnTextChange(binding.portLayout)
-        binding.portEdit.doAfterTextChanged { updateNamePlaceholder() }
-        binding.pathEdit.doAfterTextChanged { updateNamePlaceholder() }
-        binding.authenticationTypeEdit.setAdapter(
-            UnfilteredArrayAdapter(
-                binding.authenticationTypeEdit.context, R.layout.dropdown_item,
-                objects = getTextArray(R.array.storage_edit_sftp_server_authentication_type_entries)
-            )
-        )
-        authenticationType = AuthenticationType.PASSWORD
-        binding.authenticationTypeEdit.doAfterTextChanged {
-            onAuthenticationTypeChanged(authenticationType)
-        }
-        binding.usernameEdit.hideTextInputLayoutErrorOnTextChange(binding.usernameLayout)
-        binding.usernameEdit.doAfterTextChanged { updateNamePlaceholder() }
-        binding.privateKeyLayout.setEndIconOnClickListener { onOpenPrivateKeyFile() }
-        binding.privateKeyEdit.hideTextInputLayoutErrorOnTextChange(
-            binding.privateKeyLayout, binding.privateKeyPasswordLayout
-        )
-        binding.privateKeyPasswordEdit.hideTextInputLayoutErrorOnTextChange(
-            binding.privateKeyLayout, binding.privateKeyPasswordLayout
-        )
-        binding.saveOrConnectAndAddButton.setText(
-            if (args.server != null) {
-                R.string.save
-            } else {
-                R.string.storage_edit_sftp_server_connect_and_add
-            }
-        )
-        binding.saveOrConnectAndAddButton.setOnClickListener {
-            if (args.server != null) {
-                saveOrAdd()
-            } else {
-                connectAndAdd()
-            }
-        }
-        binding.cancelButton.setOnClickListener { finish() }
-        binding.removeOrAddButton.setText(
-            if (args.server != null) R.string.remove else R.string.storage_edit_sftp_server_add
-        )
-        binding.removeOrAddButton.setOnClickListener {
-            if (args.server != null) {
-                remove()
-            } else {
-                saveOrAdd()
-            }
-        }
-
-        if (savedInstanceState == null) {
-            val server = args.server
-            if (server != null) {
-                val authority = server.authority
-                binding.hostEdit.setText(authority.host)
-                if (authority.port != Authority.DEFAULT_PORT) {
-                    binding.portEdit.setText(authority.port.toString())
-                }
-                binding.usernameEdit.setText(authority.username)
-                when (val authentication = server.authentication) {
-                    is PasswordAuthentication -> {
-                        authenticationType = AuthenticationType.PASSWORD
-                        binding.passwordEdit.setText(authentication.password)
-                    }
-                    is PublicKeyAuthentication -> {
-                        authenticationType = AuthenticationType.PUBLIC_KEY
-                        binding.privateKeyEdit.setText(authentication.privateKey)
-                        binding.privateKeyPasswordEdit.setText(authentication.privateKeyPassword)
-                    }
-                }
-                binding.pathEdit.setText(server.relativePath)
-                binding.nameEdit.setText(server.customName)
             }
         }
     }
 
-    private fun updateNamePlaceholder() {
-        val host = binding.hostEdit.text.toString().takeIfNotEmpty()
-        val port = binding.portEdit.text.toString().takeIfNotEmpty()?.toIntOrNull()
-            ?: Authority.DEFAULT_PORT
-        val path = binding.pathEdit.text.toString().trim()
-        val username = binding.usernameEdit.text.toString()
-        binding.nameLayout.placeholderText = if (host != null) {
-            val authority = Authority(host, port, username)
-            if (path.isNotEmpty()) "$authority/$path" else authority.toString()
-        } else {
-            getString(R.string.storage_edit_sftp_server_name_placeholder)
-        }
-    }
-
-    private var authenticationType: AuthenticationType
+    private val namePlaceholder: String
         get() {
-            val adapter = binding.authenticationTypeEdit.adapter
-            val items = List(adapter.count) { adapter.getItem(it) as CharSequence }
-            val selectedItem = binding.authenticationTypeEdit.text
-            val selectedIndex = items.indexOfFirst { TextUtils.equals(it, selectedItem) }
-            return AuthenticationType.entries[selectedIndex]
+            val host = host.takeIfNotEmpty()
+            val port = port.takeIfNotEmpty()?.toIntOrNull() ?: Authority.DEFAULT_PORT
+            val path = path.trim()
+            return if (host != null) {
+                val authority = Authority(host, port, username)
+                if (path.isNotEmpty()) "$authority/$path" else authority.toString()
+            } else {
+                getString(R.string.storage_edit_sftp_server_name_placeholder)
+            }
         }
-        set(value) {
-            val adapter = binding.authenticationTypeEdit.adapter
-            val item = adapter.getItem(value.ordinal) as CharSequence
-            binding.authenticationTypeEdit.setText(item, false)
-            onAuthenticationTypeChanged(value)
-        }
-
-    private fun onAuthenticationTypeChanged(authenticationType: AuthenticationType) {
-        binding.passwordLayout.isVisible = authenticationType == AuthenticationType.PASSWORD
-        binding.publicKeyAuthenticationLayout.isVisible =
-            authenticationType == AuthenticationType.PUBLIC_KEY
-    }
 
     private fun onOpenPrivateKeyFile() {
         if (!viewModel.readPrivateKeyFileState.value.isReady) {
@@ -215,15 +232,13 @@ class EditSftpServerFragment : Fragment() {
     private fun onReadPrivateKeyFileStateChanged(state: ActionState<Path, String>) {
         when (state) {
             is ActionState.Ready, is ActionState.Running -> {
-                val isReading = state is ActionState.Running
-                binding.privateKeyLayout.placeholderText =
-                    if (isReading) getString(R.string.loading) else null
-                if (isReading) {
-                    binding.privateKeyEdit.text = null
+                isReadingPrivateKey = state is ActionState.Running
+                if (isReadingPrivateKey) {
+                    privateKey = ""
                 }
             }
             is ActionState.Success -> {
-                binding.privateKeyEdit.setText(state.result)
+                privateKey = state.result
                 viewModel.finishReadingPrivateKeyFile()
             }
             is ActionState.Error -> {
@@ -252,11 +267,7 @@ class EditSftpServerFragment : Fragment() {
     private fun onConnectStateChanged(state: ActionState<SftpServer, Unit>) {
         when (state) {
             is ActionState.Ready, is ActionState.Running -> {
-                val isConnecting = state is ActionState.Running
-                binding.progress.fadeToVisibilityUnsafe(isConnecting)
-                binding.scrollView.fadeToVisibilityUnsafe(!isConnecting)
-                binding.saveOrConnectAndAddButton.isEnabled = !isConnecting
-                binding.removeOrAddButton.isEnabled = !isConnecting
+                isConnecting = state is ActionState.Running
             }
             is ActionState.Success -> {
                 Storages.addOrReplace(state.argument)
@@ -277,85 +288,52 @@ class EditSftpServerFragment : Fragment() {
     }
 
     private fun getServerOrSetError(): SftpServer? {
-        var errorEdit: TextInputEditText? = null
-        val host = binding.hostEdit.text.toString().takeIfNotEmpty()
-            ?.let { URI::class.canonicalizeHost(it) }
+        val newErrors = mutableMapOf<String, String?>()
+        val host = host.takeIfNotEmpty()?.let { URI::class.canonicalizeHost(it) }
         if (host == null) {
-            binding.hostLayout.error =
-                getString(R.string.storage_edit_sftp_server_host_error_empty)
-            if (errorEdit == null) {
-                errorEdit = binding.hostEdit
-            }
+            newErrors["host"] = getString(R.string.storage_edit_sftp_server_host_error_empty)
         } else if (!URI::class.isValidHost(host)) {
-            binding.hostLayout.error =
-                getString(R.string.storage_edit_sftp_server_host_error_invalid)
-            if (errorEdit == null) {
-                errorEdit = binding.hostEdit
-            }
+            newErrors["host"] = getString(R.string.storage_edit_sftp_server_host_error_invalid)
         }
-        val port = binding.portEdit.text.toString().takeIfNotEmpty()
+        val port = port.takeIfNotEmpty()
             .let { if (it != null) it.toIntOrNull() else Authority.DEFAULT_PORT }
         if (port == null) {
-            binding.portLayout.error = getString(R.string.storage_edit_sftp_server_port_error_invalid)
-            if (errorEdit == null) {
-                errorEdit = binding.portEdit
-            }
+            newErrors["port"] = getString(R.string.storage_edit_sftp_server_port_error_invalid)
         }
-        val path = binding.pathEdit.text.toString().trim()
-        val name = binding.nameEdit.text.toString().takeIfNotEmpty()
-        val username = binding.usernameEdit.text.toString().takeIfNotEmpty()
+        val path = path.trim()
+        val name = name.takeIfNotEmpty()
+        val username = username.takeIfNotEmpty()
         if (username == null) {
-            binding.usernameLayout.error =
+            newErrors["username"] =
                 getString(R.string.storage_edit_sftp_server_username_error_empty)
-            if (errorEdit == null) {
-                errorEdit = binding.usernameEdit
-            }
         }
         val authentication = when (authenticationType) {
-            AuthenticationType.PASSWORD -> {
-                val password = binding.passwordEdit.text.toString()
-                PasswordAuthentication(password)
-            }
+            AuthenticationType.PASSWORD -> PasswordAuthentication(password)
             AuthenticationType.PUBLIC_KEY -> {
-                val privateKey = binding.privateKeyEdit.text.toString().takeIfNotEmpty()
-                val privateKeyPassword =
-                    binding.privateKeyPasswordEdit.text.toString().takeIfNotEmpty()
+                val privateKey = privateKey.takeIfNotEmpty()
+                val privateKeyPassword = privateKeyPassword.takeIfNotEmpty()
                 if (privateKey == null) {
-                    binding.privateKeyLayout.error =
+                    newErrors["privateKey"] =
                         getString(R.string.storage_edit_sftp_server_private_key_error_empty)
-                    if (errorEdit == null) {
-                        errorEdit = binding.privateKeyEdit
-                    }
                 } else {
                     val exception = PublicKeyAuthentication.validate(privateKey, privateKeyPassword)
                     if (exception != null) {
                         exception.printStackTrace()
                         if (exception is KeyDecryptionFailedException) {
-                            binding.privateKeyPasswordLayout.error = getString(
+                            newErrors["privateKeyPassword"] = getString(
                                 R.string.storage_edit_sftp_server_private_key_password_error_invalid
                             )
-                            if (errorEdit == null) {
-                                errorEdit = binding.privateKeyPasswordEdit
-                            }
                         } else {
-                            binding.privateKeyLayout.error = getString(
-                                R.string.storage_edit_sftp_server_private_key_error_invalid
-                            )
-                            if (errorEdit == null) {
-                                errorEdit = binding.privateKeyEdit
-                            }
+                            newErrors["privateKey"] =
+                                getString(R.string.storage_edit_sftp_server_private_key_error_invalid)
                         }
                     }
                 }
-                if (errorEdit == null) {
-                    PublicKeyAuthentication(privateKey!!, privateKeyPassword)
-                } else {
-                    null
-                }
+                privateKey?.let { PublicKeyAuthentication(it, privateKeyPassword) }
             }
         }
-        if (errorEdit != null) {
-            errorEdit.requestFocus()
+        errors = newErrors
+        if (newErrors.isNotEmpty()) {
             return null
         }
         val authority = Authority(host!!, port!!, username!!)
@@ -368,5 +346,147 @@ class EditSftpServerFragment : Fragment() {
     private enum class AuthenticationType {
         PASSWORD,
         PUBLIC_KEY
+    }
+}
+
+@Composable
+private fun SftpServerForm(
+    isEdit: Boolean,
+    host: String,
+    onHostChange: (String) -> Unit,
+    port: String,
+    onPortChange: (String) -> Unit,
+    path: String,
+    onPathChange: (String) -> Unit,
+    name: String,
+    onNameChange: (String) -> Unit,
+    namePlaceholder: String,
+    authenticationTypeIndex: Int,
+    authenticationEntries: List<String>,
+    onAuthenticationTypeChange: (Int) -> Unit,
+    username: String,
+    onUsernameChange: (String) -> Unit,
+    password: String,
+    onPasswordChange: (String) -> Unit,
+    privateKey: String,
+    onPrivateKeyChange: (String) -> Unit,
+    privateKeyPlaceholder: String?,
+    onOpenPrivateKeyFile: () -> Unit,
+    privateKeyPassword: String,
+    onPrivateKeyPasswordChange: (String) -> Unit,
+    errors: Map<String, String?>,
+    onSaveOrConnect: () -> Unit,
+    onCancel: () -> Unit,
+    onRemoveOrAdd: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        FormField(
+            value = host,
+            onValueChange = onHostChange,
+            labelRes = R.string.storage_edit_sftp_server_host,
+            error = errors["host"]
+        )
+        FormField(
+            value = port,
+            onValueChange = onPortChange,
+            labelRes = R.string.storage_edit_sftp_server_port,
+            placeholder = stringResource(R.string.storage_edit_sftp_server_port_placeholder),
+            error = errors["port"],
+            keyboardType = KeyboardType.Number
+        )
+        FormField(
+            value = path,
+            onValueChange = onPathChange,
+            labelRes = R.string.storage_edit_sftp_server_path,
+            placeholder = stringResource(R.string.storage_edit_sftp_server_path_placeholder)
+        )
+        FormField(
+            value = name,
+            onValueChange = onNameChange,
+            labelRes = R.string.storage_edit_sftp_server_name,
+            placeholder = namePlaceholder
+        )
+        FormDropdown(
+            labelRes = R.string.storage_edit_sftp_server_authentication_type,
+            selectedIndex = authenticationTypeIndex,
+            entries = authenticationEntries,
+            onSelect = onAuthenticationTypeChange
+        )
+        FormField(
+            value = username,
+            onValueChange = onUsernameChange,
+            labelRes = R.string.storage_edit_sftp_server_username,
+            error = errors["username"]
+        )
+        if (authenticationTypeIndex == 0) {
+            FormField(
+                value = password,
+                onValueChange = onPasswordChange,
+                labelRes = R.string.storage_edit_sftp_server_password,
+                password = true
+            )
+        } else {
+            OutlinedTextField(
+                value = privateKey,
+                onValueChange = onPrivateKeyChange,
+                label = { Text(stringResource(R.string.storage_edit_sftp_server_private_key)) },
+                placeholder = privateKeyPlaceholder?.let { { Text(it) } },
+                trailingIcon = {
+                    IconButton(onClick = onOpenPrivateKeyFile) {
+                        Icon(
+                            Icons.Filled.Add,
+                            contentDescription = stringResource(
+                                R.string.storage_edit_sftp_server_private_key_open_file
+                            )
+                        )
+                    }
+                },
+                isError = errors["privateKey"] != null,
+                supportingText = errors["privateKey"]?.let { { Text(it) } },
+                modifier = Modifier.fillMaxWidth()
+            )
+            FormField(
+                value = privateKeyPassword,
+                onValueChange = onPrivateKeyPasswordChange,
+                labelRes = R.string.storage_edit_sftp_server_private_key_password,
+                placeholder = stringResource(
+                    R.string.storage_edit_sftp_server_private_key_password_placeholder
+                ),
+                error = errors["privateKeyPassword"],
+                password = true
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End
+        ) {
+            TextButton(onClick = onCancel) {
+                Text(stringResource(android.R.string.cancel))
+            }
+            TextButton(onClick = onRemoveOrAdd) {
+                Text(
+                    stringResource(
+                        if (isEdit) R.string.remove else R.string.storage_edit_sftp_server_add
+                    )
+                )
+            }
+            Button(onClick = onSaveOrConnect) {
+                Text(
+                    stringResource(
+                        if (isEdit) {
+                            R.string.save
+                        } else {
+                            R.string.storage_edit_sftp_server_connect_and_add
+                        }
+                    )
+                )
+            }
+        }
     }
 }

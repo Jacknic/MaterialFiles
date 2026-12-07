@@ -9,27 +9,30 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.fragment.app.Fragment
-import me.zhanghai.android.files.databinding.SettingsFragmentBinding
+import androidx.fragment.compose.AndroidFragment
+import me.zhanghai.android.files.R
+import me.zhanghai.android.files.compose.components.ScreenScaffold
+import me.zhanghai.android.files.compose.components.createComposeView
+import me.zhanghai.android.files.util.finish
 
 class SettingsFragment : Fragment() {
-    private lateinit var binding: SettingsFragmentBinding
-
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
         savedInstanceState: Bundle?
-    ): View =
-        SettingsFragmentBinding.inflate(inflater, container, false)
-            .also { binding = it }
-            .root
-
-    override fun onActivityCreated(savedInstanceState: Bundle?) {
-        super.onActivityCreated(savedInstanceState)
-
-        val activity = requireActivity() as AppCompatActivity
-        activity.setSupportActionBar(binding.toolbar)
-        activity.supportActionBar!!.setDisplayHomeAsUpEnabled(true)
+    ): View = createComposeView {
+        ScreenScaffold(
+            title = stringResource(R.string.settings_title),
+            onNavigateUp = { finish() }
+        ) {
+            AndroidFragment(
+                clazz = SettingsPreferenceFragment::class.java,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
     }
 }

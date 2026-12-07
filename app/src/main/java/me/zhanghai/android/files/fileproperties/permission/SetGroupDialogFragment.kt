@@ -5,6 +5,7 @@
 
 package me.zhanghai.android.files.fileproperties.permission
 
+import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.fragment.app.Fragment
 import java8.nio.file.Path
@@ -14,7 +15,6 @@ import me.zhanghai.android.files.filejob.FileJobService
 import me.zhanghai.android.files.provider.common.PosixFileAttributes
 import me.zhanghai.android.files.provider.common.PosixGroup
 import me.zhanghai.android.files.provider.common.toByteString
-import me.zhanghai.android.files.util.SelectionLiveData
 import me.zhanghai.android.files.util.putArgs
 import me.zhanghai.android.files.util.show
 import me.zhanghai.android.files.util.viewModels
@@ -25,8 +25,8 @@ class SetGroupDialogFragment : SetPrincipalDialogFragment() {
     @StringRes
     override val titleRes: Int = R.string.file_properties_permission_set_group_title
 
-    override fun createAdapter(selectionLiveData: SelectionLiveData<Int>): PrincipalListAdapter =
-        GroupListAdapter(selectionLiveData)
+    @DrawableRes
+    override val principalIconRes: Int = R.drawable.people_icon_control_normal_24dp
 
     override val PosixFileAttributes.principal
         get() = group()!!

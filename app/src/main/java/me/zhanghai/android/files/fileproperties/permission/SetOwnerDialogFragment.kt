@@ -5,6 +5,7 @@
 
 package me.zhanghai.android.files.fileproperties.permission
 
+import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.fragment.app.Fragment
 import java8.nio.file.Path
@@ -15,7 +16,6 @@ import me.zhanghai.android.files.provider.common.PosixFileAttributes
 import me.zhanghai.android.files.provider.common.PosixPrincipal
 import me.zhanghai.android.files.provider.common.PosixUser
 import me.zhanghai.android.files.provider.common.toByteString
-import me.zhanghai.android.files.util.SelectionLiveData
 import me.zhanghai.android.files.util.putArgs
 import me.zhanghai.android.files.util.show
 import me.zhanghai.android.files.util.viewModels
@@ -26,8 +26,8 @@ class SetOwnerDialogFragment : SetPrincipalDialogFragment() {
     @StringRes
     override val titleRes: Int = R.string.file_properties_permission_set_owner_title
 
-    override fun createAdapter(selectionLiveData: SelectionLiveData<Int>): PrincipalListAdapter =
-        UserListAdapter(selectionLiveData)
+    @DrawableRes
+    override val principalIconRes: Int = R.drawable.person_icon_control_normal_24dp
 
     override val PosixFileAttributes.principal: PosixPrincipal
         get() = owner()!!

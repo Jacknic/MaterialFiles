@@ -8,23 +8,36 @@ package me.zhanghai.android.files.viewer.text
 import android.content.Intent
 import android.os.Bundle
 import android.view.LayoutInflater
-import android.view.Menu
-import android.view.MenuInflater
-import android.view.MenuItem
-import android.view.SubMenu
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.ScrollView
 import androidx.activity.OnBackPressedCallback
-import androidx.appcompat.app.AppCompatActivity
-import androidx.core.view.children
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
-import java8.nio.file.Path
 import kotlinx.coroutines.launch
 import kotlinx.parcelize.Parcelize
 import me.zhanghai.android.files.R
-import me.zhanghai.android.files.databinding.TextEditorFragmentBinding
+import me.zhanghai.android.files.compose.components.ScreenScaffold
+import me.zhanghai.android.files.compose.components.createComposeView
 import me.zhanghai.android.files.ui.ThemedFastScroller
 import me.zhanghai.android.files.util.ActionState
 import me.zhanghai.android.files.util.DataState
@@ -32,8 +45,7 @@ import me.zhanghai.android.files.util.ParcelableArgs
 import me.zhanghai.android.files.util.addOnBackPressedCallback
 import me.zhanghai.android.files.util.args
 import me.zhanghai.android.files.util.extraPath
-import me.zhanghai.android.files.util.fadeInUnsafe
-import me.zhanghai.android.files.util.fadeOutUnsafe
+import me.zhanghai.android.files.util.finish
 import me.zhanghai.android.files.util.isReady
 import me.zhanghai.android.files.util.showToast
 import me.zhanghai.android.files.util.viewModels
@@ -42,22 +54,26 @@ import java.nio.charset.Charset
 class TextEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
     ConfirmCloseDialogFragment.Listener {
     private val args by args<Args>()
-    private lateinit var argsFile: Path
-
-    private lateinit var binding: TextEditorFragmentBinding
-
-    private lateinit var menuBinding: MenuBinding
+    private lateinit var argsFile: java8.nio.file.Path
 
     private val viewModel by viewModels { { TextEditorViewModel(argsFile) } }
 
     private lateinit var onBackPressedCallback: OnBackPressedCallback
+    private lateinit var editText: EditText
 
     private var isSettingText = false
+    private var title by mutableStateOf("")
+    private var textState by mutableStateOf<DataState<String>>(DataState.Loading())
+    private var encoding by mutableStateOf<Charset>(Charset.defaultCharset())
+    private var isSaveEnabled by mutableStateOf(true)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        setHasOptionsMenu(true)
+        argsFile = args.intent.extraPath ?: run {
+            finish()
+            return
+        }
 
         lifecycleScope.launchWhenStarted {
             onBackPressedCallback = object : OnBackPressedCallback(false) {
@@ -67,14 +83,14 @@ class TextEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
             }
             launch {
                 viewModel.isTextChanged.collect {
-                    onBackPressedCallback.isEnabled = viewModel.isTextChanged.value
+                    onBackPressedCallback.isEnabled = it
+                    updateTitle()
                 }
             }
             addOnBackPressedCallback(onBackPressedCallback)
 
-            launch { viewModel.encoding.collect { onEncodingChanged(it) } }
+            launch { viewModel.encoding.collect { encoding = it; updateTitle() } }
             launch { viewModel.textState.collect { onTextStateChanged(it) } }
-            launch { viewModel.isTextChanged.collect { onIsTextChangedChanged(it) } }
             launch { viewModel.writeFileState.collect { onWriteFileStateChanged(it) } }
         }
     }
@@ -83,89 +99,96 @@ class TextEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
         inflater: LayoutInflater,
         container: ViewGroup?,
         savedInstanceState: Bundle?
-    ): View =
-        TextEditorFragmentBinding.inflate(inflater, container, false)
-            .also { binding = it }
-            .root
-
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        super.onViewCreated(view, savedInstanceState)
-
-        val argsFile = args.intent.extraPath
-        if (argsFile == null) {
-            // TODO: Show a toast.
-            finish()
-            return
-        }
-        this.argsFile = argsFile
-
-        val activity = requireActivity() as AppCompatActivity
-        activity.lifecycleScope.launchWhenCreated {
-            activity.setSupportActionBar(binding.toolbar)
-            activity.supportActionBar!!.setDisplayHomeAsUpEnabled(true)
-        }
-
-        // TODO: Move reload-prevent here so that we can also handle save-as, etc. Or maybe just get
-        //  rid of the mPathLiveData in TextEditorViewModel.
-        ThemedFastScroller.create(binding.scrollView)
-        // Manually save and restore state in view model to avoid TransactionTooLargeException.
-        binding.textEdit.isSaveEnabled = false
-        val textEditSavedState = viewModel.removeEditTextSavedState()
-        if (textEditSavedState != null) {
-            binding.textEdit.onRestoreInstanceState(textEditSavedState)
-        }
-        binding.textEdit.doAfterTextChanged {
-            if (isSettingText) {
-                return@doAfterTextChanged
+    ): View = createComposeView {
+        ScreenScaffold(
+            title = title,
+            onNavigateUp = { onSupportNavigateUp() },
+            actions = {
+                TextButton(
+                    onClick = { onReload() },
+                    enabled = textState is DataState.Success
+                ) {
+                    Text(stringResource(R.string.reload))
+                }
+                EncodingMenu()
+                TextButton(onClick = { save() }, enabled = isSaveEnabled) {
+                    Text(stringResource(R.string.save))
+                }
             }
-            // Might happen if the animation is running and user is quick enough.
-            if (viewModel.textState.value !is DataState.Success) {
-                return@doAfterTextChanged
+        ) {
+            when (val state = textState) {
+                is DataState.Loading -> Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator()
+                }
+                is DataState.Error -> Text(
+                    text = state.throwable.toString(),
+                    modifier = Modifier.padding(16.dp)
+                )
+                is DataState.Success -> EditorView()
             }
-            viewModel.isTextChanged.value = true
         }
+    }
 
-        // TODO: Request storage permission if not granted.
+    @Composable
+    private fun EncodingMenu() {
+        var expanded by androidx.compose.runtime.remember { mutableStateOf(false) }
+        Box {
+            TextButton(onClick = { expanded = true }) {
+                Text(encoding.displayName())
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                Charset.availableCharsets().forEach { (name, charset) ->
+                    DropdownMenuItem(
+                        text = { Text(name) },
+                        onClick = {
+                            viewModel.encoding.value = charset
+                            expanded = false
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun EditorView() {
+        AndroidView(
+            factory = { context ->
+                ScrollView(context).apply {
+                    ThemedFastScroller.create(this)
+                    editText = EditText(context).apply {
+                        isSaveEnabled = false
+                        doAfterTextChanged {
+                            if (isSettingText) {
+                                return@doAfterTextChanged
+                            }
+                            if (viewModel.textState.value !is DataState.Success) {
+                                return@doAfterTextChanged
+                            }
+                            viewModel.isTextChanged.value = true
+                        }
+                    }
+                    addView(editText)
+                    viewModel.removeEditTextSavedState()?.let { editText.onRestoreInstanceState(it) }
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
 
-        viewModel.setEditTextSavedState(binding.textEdit.onSaveInstanceState())
-    }
-
-    override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {
-        super.onCreateOptionsMenu(menu, inflater)
-
-        menuBinding = MenuBinding.inflate(menu, inflater)
-    }
-
-    override fun onPrepareOptionsMenu(menu: Menu) {
-        super.onPrepareOptionsMenu(menu)
-
-        updateSaveMenuItem()
-        updateEncodingMenuItems()
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean =
-        when (item.itemId) {
-            R.id.action_save -> {
-                save()
-                true
-            }
-            R.id.action_reload -> {
-                onReload()
-                true
-            }
-            Menu.FIRST -> {
-                viewModel.encoding.value = Charset.forName(item.titleCondensed!!.toString())
-                true
-            }
-            else -> super.onOptionsItemSelected(item)
+        if (this::editText.isInitialized) {
+            viewModel.setEditTextSavedState(editText.onSaveInstanceState())
         }
+    }
 
     fun onSupportNavigateUp(): Boolean {
-        if (onBackPressedCallback.isEnabled) {
+        if (this::onBackPressedCallback.isInitialized && onBackPressedCallback.isEnabled) {
             onBackPressedCallback.handleOnBackPressed()
             return true
         }
@@ -176,67 +199,32 @@ class TextEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
         requireActivity().finish()
     }
 
-    private fun onEncodingChanged(encoding: Charset) {
-        updateEncodingMenuItems()
-    }
-
-    private fun updateEncodingMenuItems() {
-        if (!this::menuBinding.isInitialized) {
-            return
-        }
-        val charsetName = viewModel.encoding.value.name()
-        val charsetItem = menuBinding.encodingSubMenu.children
-            .find { it.titleCondensed == charsetName }!!
-        charsetItem.isChecked = true
+    private fun updateTitle() {
+        val fileName = viewModel.file.value.fileName.toString()
+        val changed = viewModel.isTextChanged.value
+        title = getString(
+            if (changed) R.string.text_editor_title_changed_format
+            else R.string.text_editor_title_format,
+            fileName
+        )
     }
 
     private fun onTextStateChanged(state: DataState<String>) {
+        textState = state
         updateTitle()
-        when (state) {
-            is DataState.Loading -> {
-                binding.progress.fadeInUnsafe()
-                binding.errorText.fadeOutUnsafe()
-                binding.textEdit.fadeOutUnsafe()
-            }
-            is DataState.Success -> {
-                binding.progress.fadeOutUnsafe()
-                binding.errorText.fadeOutUnsafe()
-                binding.textEdit.fadeInUnsafe()
-                if (!viewModel.isTextChanged.value) {
-                    setText(state.data)
-                }
-            }
-            is DataState.Error -> {
-                state.throwable.printStackTrace()
-                binding.progress.fadeOutUnsafe()
-                binding.errorText.fadeInUnsafe()
-                binding.errorText.text = state.throwable.toString()
-                binding.textEdit.fadeOutUnsafe()
-            }
+        if (state is DataState.Success && !viewModel.isTextChanged.value) {
+            setText(state.data)
         }
     }
 
     private fun setText(text: String?) {
+        if (!this::editText.isInitialized) {
+            return
+        }
         isSettingText = true
-        binding.textEdit.setText(text)
+        editText.setText(text)
         isSettingText = false
         viewModel.isTextChanged.value = false
-    }
-
-    private fun onIsTextChangedChanged(changed: Boolean) {
-        updateTitle()
-    }
-
-    private fun updateTitle() {
-        val fileName = viewModel.file.value.fileName.toString()
-        val changed = viewModel.isTextChanged.value
-        requireActivity().title = getString(
-            if (changed) {
-                R.string.text_editor_title_changed_format
-            } else {
-                R.string.text_editor_title_format
-            }, fileName
-        )
     }
 
     private fun onReload() {
@@ -253,50 +241,23 @@ class TextEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
     }
 
     private fun save() {
-        val text = binding.textEdit.text.toString()
-        viewModel.writeFile(argsFile, text, requireContext())
-    }
-
-    private fun onWriteFileStateChanged(state: ActionState<Pair<Path, String>, Unit>) {
-        when (state) {
-            is ActionState.Ready, is ActionState.Running -> updateSaveMenuItem()
-            is ActionState.Success -> {
-                showToast(R.string.text_editor_save_success)
-                viewModel.finishWritingFile()
-                viewModel.isTextChanged.value = false
-            }
-            // The error will be toasted by service so we should never show it in UI.
-            is ActionState.Error -> viewModel.finishWritingFile()
-        }
-    }
-
-    private fun updateSaveMenuItem() {
-        if (!this::menuBinding.isInitialized) {
+        if (!this::editText.isInitialized) {
             return
         }
-        menuBinding.saveItem.isEnabled = viewModel.writeFileState.value.isReady
+        viewModel.writeFile(argsFile, editText.text.toString(), requireContext())
+    }
+
+    private fun onWriteFileStateChanged(state: ActionState<Pair<java8.nio.file.Path, String>, Unit>) {
+        isSaveEnabled = state.isReady
+        if (state is ActionState.Success) {
+            showToast(R.string.text_editor_save_success)
+            viewModel.finishWritingFile()
+            viewModel.isTextChanged.value = false
+        } else if (state is ActionState.Error) {
+            viewModel.finishWritingFile()
+        }
     }
 
     @Parcelize
     class Args(val intent: Intent) : ParcelableArgs
-
-    private class MenuBinding private constructor(
-        val menu: Menu,
-        val saveItem: MenuItem,
-        val encodingSubMenu: SubMenu
-    ) {
-        companion object {
-            fun inflate(menu: Menu, inflater: MenuInflater): MenuBinding {
-                inflater.inflate(R.menu.text_editor, menu)
-                val encodingSubMenu = menu.findItem(R.id.action_encoding).subMenu!!
-                for ((charsetName, charset) in Charset.availableCharsets()) {
-                    // HACK: Use titleCondensed to store charset name.
-                    encodingSubMenu.add(Menu.NONE, Menu.FIRST, Menu.NONE, charset.displayName())
-                        .titleCondensed = charsetName
-                }
-                encodingSubMenu.setGroupCheckable(Menu.NONE, true, true)
-                return MenuBinding(menu, menu.findItem(R.id.action_save), encodingSubMenu)
-            }
-        }
-    }
 }

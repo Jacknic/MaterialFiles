@@ -5,8 +5,6 @@
 
 package me.zhanghai.android.files.filelist
 
-import android.app.Dialog
-import android.os.Bundle
 import androidx.annotation.StringRes
 import androidx.fragment.app.Fragment
 import kotlinx.parcelize.Parcelize
@@ -22,15 +20,6 @@ class RenameFileDialogFragment : FileNameDialogFragment() {
 
     override val listener: Listener
         get() = super.listener as Listener
-
-    override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
-        val dialog = super.onCreateDialog(savedInstanceState)
-
-        if (savedInstanceState == null) {
-            binding.nameEdit.setSelection(0, args.file.baseName.length)
-        }
-        return dialog
-    }
 
     @StringRes
     override val titleRes: Int = R.string.rename

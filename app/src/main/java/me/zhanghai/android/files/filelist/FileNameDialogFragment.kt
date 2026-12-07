@@ -17,16 +17,15 @@ abstract class FileNameDialogFragment : NameDialogFragment() {
             return false
         }
         if (name.isEmpty()) {
-            binding.nameLayout.error = getString(R.string.file_name_error_empty)
+            setError(R.string.file_name_error_empty)
             return false
         }
         if (name.asFileNameOrNull() == null) {
-            binding.nameLayout.error = getString(R.string.file_name_error_invalid)
+            setError(R.string.file_name_error_invalid)
             return false
         }
-        val listener = listener
         if (listener.hasFileWithName(name)) {
-            binding.nameLayout.error = getString(R.string.file_name_error_already_exists)
+            setError(R.string.file_name_error_already_exists)
             return false
         }
         return true

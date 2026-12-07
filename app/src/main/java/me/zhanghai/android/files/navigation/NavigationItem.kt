@@ -18,7 +18,7 @@ abstract class NavigationItem {
     fun getIcon(context: Context): Drawable = context.getDrawableCompat(iconRes!!)
 
     @get:DrawableRes
-    protected abstract val iconRes: Int?
+    abstract val iconRes: Int?
 
     abstract fun getTitle(context: Context): String
 

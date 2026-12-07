@@ -19,11 +19,11 @@ abstract class PathDialogFragment : NameDialogFragment() {
             return false
         }
         if (name.isEmpty()) {
-            binding.nameLayout.error = getString(R.string.file_list_path_error_empty)
+            setError(R.string.file_list_path_error_empty)
             return false
         }
         if (name.asPathNameOrNull() == null || name.toPathOrNull() == null) {
-            binding.nameLayout.error = getString(R.string.file_list_path_error_invalid)
+            setError(R.string.file_list_path_error_invalid)
             return false
         }
         return true
@@ -35,7 +35,6 @@ abstract class PathDialogFragment : NameDialogFragment() {
 
     private fun String.toPathOrNull(): Path? {
         val uri = URI::class.createOrLog(toString())
-            // Also try to accept decoded path.
             ?: Uri.parse(this).let {
                 URI::class.createOrLog(
                     it.scheme, it.userInfo, it.host, it.port, it.path, it.query, it.fragment

@@ -9,17 +9,29 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.livedata.observeAsState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.fragment.app.Fragment
-import androidx.recyclerview.widget.ConcatAdapter
-import androidx.recyclerview.widget.LinearLayoutManager
 import me.zhanghai.android.files.R
-import me.zhanghai.android.files.databinding.AddLanSmbServerFragmentBinding
-import me.zhanghai.android.files.ui.StaticAdapter
-import me.zhanghai.android.files.util.Failure
+import me.zhanghai.android.files.compose.components.ScreenScaffold
+import me.zhanghai.android.files.compose.components.createComposeView
 import me.zhanghai.android.files.util.Loading
-import me.zhanghai.android.files.util.Stateful
-import me.zhanghai.android.files.util.fadeToVisibilityUnsafe
 import me.zhanghai.android.files.util.finish
 import me.zhanghai.android.files.util.launchSafe
 import me.zhanghai.android.files.util.viewModels
@@ -31,54 +43,60 @@ class AddLanSmbServerFragment : Fragment() {
 
     private val viewModel by viewModels { { AddLanSmbServerViewModel() } }
 
-    private lateinit var binding: AddLanSmbServerFragmentBinding
-
-    private lateinit var loadingAdapter: StaticAdapter
-    private lateinit var serverListAdapter: LanSmbServerListAdapter
-
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
         savedInstanceState: Bundle?
-    ): View =
-        AddLanSmbServerFragmentBinding.inflate(inflater, container, false)
-            .also { binding = it }
-            .root
-
-    override fun onActivityCreated(savedInstanceState: Bundle?) {
-        super.onActivityCreated(savedInstanceState)
-
-        val activity = requireActivity() as AppCompatActivity
-        activity.setSupportActionBar(binding.toolbar)
-        activity.supportActionBar!!.setDisplayHomeAsUpEnabled(true)
-
-        binding.swipeRefreshLayout.setOnRefreshListener { viewModel.reload() }
-        binding.recyclerView.layoutManager = LinearLayoutManager(activity)
-        loadingAdapter = StaticAdapter(R.layout.lan_smb_server_loading_item)
-        serverListAdapter = LanSmbServerListAdapter { addSmbServer(it) }
-        val addAdapter = StaticAdapter(R.layout.lan_smb_server_add_item) { addSmbServer(null) }
-        binding.recyclerView.adapter = ConcatAdapter(
-            ConcatAdapter.Config.Builder()
-                .setStableIdMode(ConcatAdapter.Config.StableIdMode.ISOLATED_STABLE_IDS)
-                .build(), loadingAdapter, serverListAdapter, addAdapter
-        )
-
-        viewModel.lanSmbServerListLiveData.observe(viewLifecycleOwner) {
-            onLanSmbServerListChanged(it)
-        }
-    }
-
-    private fun onLanSmbServerListChanged(stateful: Stateful<List<LanSmbServer>>) {
-        if (stateful is Failure) {
-            stateful.throwable.printStackTrace()
-        }
+    ): View = createComposeView {
+        val stateful by viewModel.lanSmbServerListLiveData.observeAsState()
         val isLoading = stateful is Loading
-        binding.swipeRefreshLayout.isEnabled = !isLoading
-        binding.swipeRefreshLayout.isRefreshing = false
-        binding.progress.fadeToVisibilityUnsafe(isLoading)
-        val servers = stateful.value ?: emptyList()
-        loadingAdapter.itemCount = if (isLoading && servers.isEmpty()) 1 else 0
-        serverListAdapter.replace(servers)
+        val servers = stateful?.value ?: emptyList()
+        ScreenScaffold(
+            title = stringResource(R.string.storage_add_lan_smb_server_title),
+            onNavigateUp = { finish() },
+            actions = {
+                TextButton(onClick = { viewModel.reload() }, enabled = !isLoading) {
+                    Text(stringResource(R.string.refresh))
+                }
+            }
+        ) {
+            LazyColumn {
+                if (isLoading && servers.isEmpty()) {
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center
+                        ) {
+                            CircularProgressIndicator()
+                            Text(
+                                text = stringResource(R.string.storage_add_lan_smb_server_loading),
+                                modifier = Modifier.padding(start = 16.dp)
+                            )
+                        }
+                    }
+                }
+                items(servers, key = { it.host }) { server ->
+                    LanSmbServerItem(
+                        host = server.host,
+                        address = server.address.hostAddress,
+                        onClick = { addSmbServer(server) }
+                    )
+                    HorizontalDivider()
+                }
+                item {
+                    Text(
+                        text = stringResource(R.string.storage_add_lan_smb_server_add),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { addSmbServer(null) }
+                            .padding(16.dp)
+                    )
+                }
+            }
+        }
     }
 
     private fun addSmbServer(server: LanSmbServer?) {
@@ -88,6 +106,26 @@ class AddLanSmbServerFragment : Fragment() {
     private fun onAddSmbServerResult(result: Boolean) {
         if (result) {
             finish()
+        }
+    }
+}
+
+@Composable
+private fun LanSmbServerItem(
+    host: String,
+    address: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(16.dp)
+    ) {
+        Text(host)
+        if (address != null) {
+            Text(address)
         }
     }
 }

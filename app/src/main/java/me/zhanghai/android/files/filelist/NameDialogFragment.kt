@@ -7,75 +7,79 @@ package me.zhanghai.android.files.filelist
 
 import android.app.Dialog
 import android.os.Bundle
-import android.view.LayoutInflater
-import android.view.View
 import android.view.WindowManager
-import android.widget.EditText
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatDialogFragment
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.textfield.TextInputLayout
-import me.zhanghai.android.files.databinding.NameDialogBinding
-import me.zhanghai.android.files.databinding.NameDialogNameIncludeBinding
-import me.zhanghai.android.files.util.hideTextInputLayoutErrorOnTextChange
-import me.zhanghai.android.files.util.layoutInflater
-import me.zhanghai.android.files.util.setOnEditorConfirmActionListener
+import me.zhanghai.android.files.compose.components.createComposeDialogView
 
 abstract class NameDialogFragment : AppCompatDialogFragment() {
-    private lateinit var _binding: Binding
-    protected open val binding: Binding
-        get() = _binding
-
     protected open val listener: Listener
         get() = requireParentFragment() as Listener
 
-    override fun onCreateDialog(savedInstanceState: Bundle?): Dialog =
-        MaterialAlertDialogBuilder(requireContext(), theme)
-            .setTitle(titleRes)
-            .apply {
-                _binding = onInflateBinding(context.layoutInflater)
-                if (savedInstanceState == null) {
-                    val initialName = initialName
-                    if (initialName != null) {
-                        binding.nameEdit.setText(initialName)
-                        binding.nameEdit.setSelection(0, initialName.length)
-                    }
-                }
-                binding.nameEdit.hideTextInputLayoutErrorOnTextChange(binding.nameLayout)
-                binding.nameEdit.setOnEditorConfirmActionListener { onOk() }
-                setView(binding.root)
+    private var nameText by mutableStateOf("")
+    private var errorMessage by mutableStateOf<String?>(null)
+
+    protected open val additionalContent: @Composable () -> Unit = {}
+
+    override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
+        if (savedInstanceState == null) {
+            initialName?.let { nameText = it }
+        }
+        val content = createComposeDialogView {
+            Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) {
+                OutlinedTextField(
+                    value = nameText,
+                    onValueChange = {
+                        nameText = it
+                        errorMessage = null
+                    },
+                    singleLine = true,
+                    isError = errorMessage != null,
+                    supportingText = errorMessage?.let { message -> { Text(message) } },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                additionalContent()
             }
+        }
+        return MaterialAlertDialogBuilder(requireContext(), theme)
+            .setTitle(titleRes)
+            .setView(content)
             .setPositiveButton(android.R.string.ok, null)
             .setNegativeButton(android.R.string.cancel, null)
             .create()
             .apply {
                 window!!.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
-                // Override the listener here so that we have control over when to close the dialog.
                 setOnShowListener {
                     getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { onOk() }
                 }
             }
+    }
 
     @get:StringRes
     protected abstract val titleRes: Int
 
     protected open val initialName: String? = null
 
-    protected open fun onInflateBinding(inflater: LayoutInflater): Binding =
-        Binding.inflate(inflater)
-
-    private fun onOk() {
-        val name = name
-        if (!isNameValid(name)) {
-            return
-        }
-        onOk(name)
-        dismiss()
-    }
-
     protected open val name: String
-        get() = binding.nameEdit.text.toString().trim()
+        get() = nameText.trim()
+
+    protected fun setError(@StringRes errorRes: Int) {
+        errorMessage = getString(errorRes)
+    }
 
     protected open fun isNameValid(name: String): Boolean {
         if (name == initialName) {
@@ -85,22 +89,15 @@ abstract class NameDialogFragment : AppCompatDialogFragment() {
         return true
     }
 
-    protected abstract fun onOk(name: String)
-
-    protected open class Binding protected constructor(
-        val root: View,
-        val nameLayout: TextInputLayout,
-        val nameEdit: EditText
-    ) {
-        companion object {
-            fun inflate(inflater: LayoutInflater): Binding {
-                val binding = NameDialogBinding.inflate(inflater)
-                val bindingRoot = binding.root
-                val nameBinding = NameDialogNameIncludeBinding.bind(bindingRoot)
-                return Binding(bindingRoot, nameBinding.nameLayout, nameBinding.nameEdit)
-            }
+    private fun onOk() {
+        val name = name
+        if (isNameValid(name)) {
+            onOk(name)
+            dismiss()
         }
     }
+
+    protected abstract fun onOk(name: String)
 
     interface Listener
 }

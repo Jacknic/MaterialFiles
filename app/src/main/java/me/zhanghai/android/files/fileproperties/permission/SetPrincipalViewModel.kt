@@ -20,7 +20,7 @@ abstract class SetPrincipalViewModel(
     val principalListStateful: Stateful<List<PrincipalItem>>
         get() = principalListLiveData.valueCompat
 
-    private val filterLiveData = MutableLiveData("")
+    val filterLiveData = MutableLiveData("")
     var filter: String
         get() = filterLiveData.valueCompat
         set(value) {
